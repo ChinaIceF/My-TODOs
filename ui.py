@@ -5,6 +5,7 @@ from datetime import date
 
 from PyQt5.QtCore import QPoint, QSignalBlocker, QTimer
 from PyQt5.QtWidgets import QMessageBox
+from overview import Overview
 
 from components import ThemedOptionCardPlane
 from icons import IconDictionary
@@ -221,6 +222,11 @@ class AppHeaderPanel(SiLabel):
         self.unfold_button.attachment().setText("0个待办事项")
         self.unfold_button.setChecked(True)
 
+        self.overview_button = SiToggleButton(self)
+        self.overview_button.resize(32, 32)
+        self.overview_button.setHint("任务总览")
+        self.overview_button.setChecked(False)
+
         self.settings_button = SiToggleButton(self)
         self.settings_button.resize(32, 32)
         self.settings_button.setHint("设置")
@@ -240,6 +246,8 @@ class AppHeaderPanel(SiLabel):
         self.container_h.addWidget(self.settings_button, "right")
         self.container_h.addPlaceholder(16, "right")
         self.container_h.addWidget(self.add_todo_button, "right")
+        self.container_h.addPlaceholder(16, "right")
+        self.container_h.addWidget(self.overview_button, "right")
 
         # 按钮加入全局变量
         SiGlobal.todo_list.todo_list_unfold_button = self.unfold_button
@@ -254,6 +262,9 @@ class AppHeaderPanel(SiLabel):
     def reloadStyleSheet(self):
         super().reloadStyleSheet()
         # 按钮颜色
+        self.overview_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
+                                           SiGlobal.siui.colors["TOGGLE_BUTTON_ON_BG"])
+        self.overview_button.attachment().load(SiGlobal.siui.icons["fi-rr-home"])
         self.unfold_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
                                          SiGlobal.siui.colors["TOGGLE_BUTTON_ON_BG"])
         self.settings_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
@@ -640,6 +651,10 @@ class TODOApplication(QMainWindow):
         self.add_todo_panel_placeholder.setFixedHeight(12)
         self._onAddTODOButtonToggled(False)
 
+        self.overview = Overview(self)
+        self.overview.setFixedWidth(500 - 2 * self.padding)
+        self.overview.resize(self.overview.width(), 0)
+
         # 全部待办面板
         self.todo_list_panel = TODOListPanel(self)
         self.todo_list_panel.setFixedWidth(500 - 2 * self.padding)
@@ -654,6 +669,7 @@ class TODOApplication(QMainWindow):
         self.container_v.addWidget(self.settings_panel_placeholder)
         self.container_v.addWidget(self.add_todo_panel)
         self.container_v.addWidget(self.add_todo_panel_placeholder)
+        self.container_v.addWidget(self.overview)
         self.container_v.addWidget(self.todo_list_panel)
         self.container_v.addWidget(self.todo_list_panel_placeholder)
 
@@ -687,15 +703,36 @@ class TODOApplication(QMainWindow):
         panel.adjustSize()
         panel.updateTODOAmount()
 
+        self.overview.resized.connect(self._onTODOWindowResized)
+        self.overview.setForceUseAnimations(True)
+        self.header_panel.overview_button.toggled.connect(self.showOverview)
         self.day_timer = QTimer(self)
-        self.day_timer.timeout.connect(panel.refreshDay)
+        self.day_timer.timeout.connect(self.checkDay)
         self.day_timer.start(1000)
+
+    def checkDay(self):
+        panel = self.todo_list_panel
+        previous = panel.today
+        panel.refreshDay()
+        if previous != panel.today and self.header_panel.overview_button.isChecked():
+            self.overview.refresh(panel.today, panel.store.todos)
+
+    def showOverview(self, checked):
+        panel = self.todo_list_panel
+        if checked:
+            self.header_panel.unfold_button.setChecked(False)
+            panel.refreshDay()
+            self.overview.refresh(panel.today, panel.store.todos)
+        else:
+            self.overview.resize(self.overview.width(), 0)
+            if not self.header_panel.unfold_button.isChecked():
+                self.header_panel.unfold_button.setChecked(True)
 
     def adjustSize(self):
         h = (self.header_panel.height() + 12 +
              self.settings_panel.height() + 12 +
              self.add_todo_panel.height() + 12 +
-             self.todo_list_panel.height() +
+             self.overview.height() + self.todo_list_panel.height() +
              2 * self.padding)
         self.resize(self.width(), h)
         self.container_v.adjustSize()
@@ -713,6 +750,7 @@ class TODOApplication(QMainWindow):
 
     def _onShowTODOButtonToggled(self, state):
         if state is True:
+            self.header_panel.overview_button.setChecked(False)
             self.todo_list_panel_placeholder.setFixedHeight(12)
             self.todo_list_panel.adjustSize()
         else:

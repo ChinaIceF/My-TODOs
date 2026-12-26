@@ -28,6 +28,7 @@ if __name__ == "__main__":
     if "--check" in sys.argv:
         window.setAttribute(Qt.WA_DontShowOnScreen)
         window.show()
+        window.header_panel.overview_button.setChecked(True)
         app.processEvents()
         sys.exit(0)
     window.show()
