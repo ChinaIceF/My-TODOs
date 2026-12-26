@@ -31,5 +31,6 @@ if __name__ == "__main__":
         window.header_panel.overview_button.setChecked(True)
         app.processEvents()
         sys.exit(0)
+    window.tray.show()
     window.show()
     sys.exit(app.exec_())

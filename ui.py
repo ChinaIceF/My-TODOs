@@ -4,12 +4,12 @@ from pathlib import Path
 from datetime import date
 
 from PyQt5.QtCore import QPoint, QSignalBlocker, QTimer
-from PyQt5.QtWidgets import QMenu, QMessageBox
+from PyQt5.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 from overview import Overview
 
 from components import ThemedOptionCardPlane
 from icons import IconDictionary
-from PyQt5.QtGui import QColor
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt5.QtCore import Qt, pyqtSignal, QCoreApplication
 from PyQt5.QtWidgets import QGraphicsDropShadowEffect, QMainWindow, QTextEdit
 from settings_parser import SettingsParser
@@ -265,12 +265,16 @@ class AppHeaderPanel(SiLabel):
         self.container_h.addPlaceholder(4)
         self.container_h.addWidget(self.unfold_button)
 
-        self.container_h.addPlaceholder(16, "right")
-        self.container_h.addWidget(self.settings_button, "right")
-        self.container_h.addPlaceholder(16, "right")
-        self.container_h.addWidget(self.add_todo_button, "right")
-        self.container_h.addPlaceholder(16, "right")
-        self.container_h.addWidget(self.overview_button, "right")
+        self.minimize_button = SiSimpleButton(self)
+        self.minimize_button.resize(32, 32)
+        self.minimize_button.setHint("最小化到系统托盘")
+        self.close_button = SiSimpleButton(self)
+        self.close_button.resize(32, 32)
+        self.close_button.setHint("退出 My-TODOs")
+        for button in (self.close_button, self.minimize_button, self.settings_button,
+                       self.add_todo_button, self.overview_button):
+            self.container_h.addPlaceholder(8, "right")
+            self.container_h.addWidget(button, "right")
 
         # 按钮加入全局变量
         SiGlobal.todo_list.todo_list_unfold_button = self.unfold_button
@@ -295,6 +299,8 @@ class AppHeaderPanel(SiLabel):
         self.add_todo_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
                                            SiGlobal.siui.colors["TOGGLE_BUTTON_ON_BG"])
 
+        self.minimize_button.attachment().load(SiGlobal.siui.icons["fi-rr-minus"])
+        self.close_button.attachment().load(SiGlobal.siui.icons["fi-rr-cross"])
         # svg 图标
         self.settings_button.attachment().load(SiGlobal.siui.icons["fi-rr-menu-burger"])
         self.add_todo_button.attachment().load(SiGlobal.siui.icons["fi-rr-apps-add"])
@@ -637,7 +643,10 @@ class TODOApplication(QMainWindow):
         self.fixed_position = QPoint(SiGlobal.todo_list.settings_parser.options["FIXED_POSITION_X"],
                                      SiGlobal.todo_list.settings_parser.options["FIXED_POSITION_Y"])
 
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool)
+        self.setWindowTitle("My-TODOs")
+        # Keep the taskbar as a fallback only when there is no system tray.
+        window_type = Qt.Tool if QSystemTrayIcon.isSystemTrayAvailable() else Qt.Window
+        self.setWindowFlags(Qt.FramelessWindowHint | window_type)
         self.setAttribute(Qt.WA_TranslucentBackground)  # 设置窗口背景透明
 
         # 初始化全局变量
@@ -743,9 +752,50 @@ class TODOApplication(QMainWindow):
         self.overview.resized.connect(self._onTODOWindowResized)
         self.overview.setForceUseAnimations(True)
         self.header_panel.overview_button.toggled.connect(self.showOverview)
+        self.header_panel.close_button.clicked.connect(self.close)
+        self.header_panel.minimize_button.clicked.connect(self.minimizeWindow)
+        self.initTray()
         self.day_timer = QTimer(self)
         self.day_timer.timeout.connect(self.checkDay)
         self.day_timer.start(1000)
+
+    def initTray(self):
+        icon = QIcon()
+        renderer = self.header_panel.icon.svg_widget.renderer()
+        for size in (16, 20, 24, 32, 48, 64):
+            pixmap = QPixmap(size, size)
+            pixmap.fill(Qt.transparent)
+            painter = QPainter(pixmap)
+            renderer.render(painter)
+            painter.end()
+            icon.addPixmap(pixmap)
+        self.setWindowIcon(icon)
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip("My-TODOs")
+        self.tray_menu = QMenu(self)
+        self.tray_menu.addAction("显示主窗口", self.restoreWindow)
+        self.tray_menu.addAction("隐藏到托盘", self.minimizeWindow)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction("退出 My-TODOs", self.close)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self.trayActivated)
+
+    def trayActivated(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.restoreWindow()
+
+    def restoreWindow(self):
+        self.checkDay()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def minimizeWindow(self):
+        if self.tray.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
+            SiGlobal.siui.windows["TOOL_TIP"].hide_()
+            self.hide()
+        else:
+            self.showMinimized()
 
     def checkDay(self):
         panel = self.todo_list_panel
@@ -869,6 +919,7 @@ class TODOApplication(QMainWindow):
             self.moveTo(self.fixed_position.x(), self.fixed_position.y())
 
     def closeEvent(self, a0):
+        self.tray.hide()
         super().closeEvent(a0)
 
         # 写入设置到 options.ini
