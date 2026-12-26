@@ -12,12 +12,12 @@
 * 在右侧下载最新的 Release，解压并运行即可
 * 如果你需要开机自启，请参照网上的方法将本应用添加到自启
 
-#### 如果无法运行
-由于平台的多样性，这里提供的软件包可能无法适配所有平台，但您可以通过下载源代码并自行打包解决问题，以`Pyinstaller`为例，在项目目录命令行中输入：
-```
-Pyinstaller start.py --noconsole
-```
-编译完成后，你需要移动`options.ini` `todos.ini` `./icons/icons.dat`到可执行文件所在目录，这可能因为平台不同有不同情况，因此还需结合您的报错信息动态调整
+#### Windows 启动与打包
+
+* **免安装版**：双击 `My-TODOs.exe`。请放在可写目录。设置与任务保存在程序旁的 `options.ini` 和 `todos.ini`，升级时请保留这两个文件。
+* **从源码启动**：使用 64 位 Python 3.12，双击 `run.cmd`。首次运行需联网安装 `requirements.txt` 中的依赖。脚本使用独立环境 `%LOCALAPPDATA%\My-TODOs\venv`，避免中文项目路径造成 Qt 插件定位异常。项目已包含所需的 SiUI 代码。
+* **检查环境**：在 PowerShell 中运行 `.\run.cmd --check`。程序会初始化 Windows 图形界面并自动退出，不修改任务或设置。
+* **重新打包**：在 PowerShell 中运行 `.\build.cmd`，脚本安装打包依赖并在项目根目录生成 `My-TODOs.exe`，包含 Qt 插件和图标资源。打包前请退出正在使用的同名程序。
 
 ### 第三方资源
 本项目使用了部分来自 [FlatIcon](https://flaticon.com) 的图标。 

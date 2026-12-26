@@ -1,8 +1,11 @@
 import os
+import sys
+from pathlib import Path
 
 from components import ThemedOptionCardPlane
 from icons import IconDictionary
-from PyQt5.Qt import QColor, QPoint
+from PyQt5.QtCore import QPoint
+from PyQt5.QtGui import QColor
 from PyQt5.QtCore import Qt, pyqtSignal, QCoreApplication
 from PyQt5.QtWidgets import QGraphicsDropShadowEffect, QMainWindow, QTextEdit
 from settings_parser import SettingsParser
@@ -31,8 +34,9 @@ SiGlobal.todo_list.delete_pile = []
 SiGlobal.todo_list.position_locked = False
 
 # 创建设置文件解析器并写入全局变量
-SiGlobal.todo_list.settings_parser = SettingsParser("./options.ini")
-SiGlobal.todo_list.todos_parser = TODOParser("./todos.ini")
+data_dir = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+SiGlobal.todo_list.settings_parser = SettingsParser(data_dir / "options.ini")
+SiGlobal.todo_list.todos_parser = TODOParser(data_dir / "todos.ini")
 
 def lock_position(state):
     SiGlobal.todo_list.position_locked = state
