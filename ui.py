@@ -1,8 +1,15 @@
 import os
+import sys
+from pathlib import Path
+from datetime import date
+
+from PyQt5.QtCore import QPoint, QSignalBlocker, QTimer
+from PyQt5.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
+from overview import Overview
 
 from components import ThemedOptionCardPlane
 from icons import IconDictionary
-from PyQt5.Qt import QColor, QPoint
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt5.QtCore import Qt, pyqtSignal, QCoreApplication
 from PyQt5.QtWidgets import QGraphicsDropShadowEffect, QMainWindow, QTextEdit
 from settings_parser import SettingsParser
@@ -23,16 +30,16 @@ from siui.core.color import Color
 from siui.core.globals import NewGlobal, SiGlobal
 from siui.gui.tooltip import ToolTipWindow
 
-# 创建删除队列
+# 共享应用状态
 SiGlobal.todo_list = NewGlobal()
-SiGlobal.todo_list.delete_pile = []
 
 # 创建锁定位置变量
 SiGlobal.todo_list.position_locked = False
 
 # 创建设置文件解析器并写入全局变量
-SiGlobal.todo_list.settings_parser = SettingsParser("./options.ini")
-SiGlobal.todo_list.todos_parser = TODOParser("./todos.ini")
+data_dir = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+SiGlobal.todo_list.settings_parser = SettingsParser(data_dir / "options.ini")
+SiGlobal.todo_list.todos_parser = TODOParser(data_dir / "todos.ini")
 
 def lock_position(state):
     SiGlobal.todo_list.position_locked = state
@@ -151,17 +158,27 @@ class SingleTODOOption(SiDenseHContainer):
         self.check_box = SiCheckBox(self)
         self.check_box.resize(12, 12)
         self.check_box.setText(" ")
-        self.check_box.toggled.connect(self._onChecked)
 
         self.text_label = SiLabel(self)
         self.text_label.resize(500 - 48 - 48 - 32, 32)
+        self.text_label.setTextFormat(Qt.PlainText)
         self.text_label.setWordWrap(True)
         self.text_label.setAutoAdjustSize(True)
         self.text_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.text_label.setFixedStyleSheet("padding-top: 2px; padding-bottom: 2px")
 
+        self.delete_button = SiSimpleButton(self)
+        self.delete_button.resize(32, 32)
+        self.delete_button.setHint("删除已完成任务")
+        self.delete_button.hide()
+        self.delete_menu = QMenu(self)
+        self.delete_menu.setFont(SiGlobal.siui.fonts["S_NORMAL"])
+        self.delete_menu.addAction("删除任务及完成记录")
+        self.delete_button.clicked.connect(self.confirmDelete)
+
         self.addWidget(self.check_box)
         self.addWidget(self.text_label)
+        self.addWidget(self.delete_button, "right")
 
         self.move = self.moveTo
 
@@ -173,22 +190,36 @@ class SingleTODOOption(SiDenseHContainer):
 
         self.text_label.setStyleSheet("color: {}".format(SiGlobal.siui.colors["TEXT_B"]))
 
-    def _onChecked(self, state):
-        if state is True:
-            SiGlobal.todo_list.delete_pile.append(self)
-        else:
-            index = SiGlobal.todo_list.delete_pile.index(self)
-            SiGlobal.todo_list.delete_pile.pop(index)
+        colors = SiGlobal.siui.colors
+        self.delete_button.attachment().load(SiGlobal.siui.icons["fi-rr-trash"])
+        self.delete_menu.setStyleSheet(f"""
+            QMenu {{ background: {colors['BACKGROUND_COLOR']}; color: {colors['TEXT_B']};
+                     border: 1px solid {colors['BORDER_COLOR']}; padding: 4px; }}
+            QMenu::item {{ padding: 7px 14px; border-radius: 4px; }}
+            QMenu::item:selected {{ background: {colors['TOGGLE_BUTTON_ON_BG']}; }}
+        """)
+
+    def confirmDelete(self):
+        self.delete_menu.popup(self.delete_button.mapToGlobal(QPoint(0, self.delete_button.height())))
+
+    def sync(self):
+        checked = bool(self.task.completed_at)
+        self.delete_button.setVisible(checked)
+        with QSignalBlocker(self.check_box):
+            self.check_box.setChecked(checked)
+        font = self.text_label.font()
+        font.setStrikeOut(checked)
+        self.text_label.setFont(font)
 
     def setText(self, text: str):
         self.text_label.setText(text)
 
     def adjustSize(self):
-        self.setFixedHeight(self.text_label.height())
+        self.setFixedHeight(max(32, self.text_label.height()))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.text_label.setFixedWidth(event.size().width() - 48)
+        self.text_label.setFixedWidth(max(1, event.size().width() - 48 - self.delete_button.width() - 8))
         self.text_label.adjustSize()
         self.adjustSize()
 
@@ -214,6 +245,11 @@ class AppHeaderPanel(SiLabel):
         self.unfold_button.attachment().setText("0个待办事项")
         self.unfold_button.setChecked(True)
 
+        self.overview_button = SiToggleButton(self)
+        self.overview_button.resize(32, 32)
+        self.overview_button.setHint("任务总览")
+        self.overview_button.setChecked(False)
+
         self.settings_button = SiToggleButton(self)
         self.settings_button.resize(32, 32)
         self.settings_button.setHint("设置")
@@ -229,10 +265,16 @@ class AppHeaderPanel(SiLabel):
         self.container_h.addPlaceholder(4)
         self.container_h.addWidget(self.unfold_button)
 
-        self.container_h.addPlaceholder(16, "right")
-        self.container_h.addWidget(self.settings_button, "right")
-        self.container_h.addPlaceholder(16, "right")
-        self.container_h.addWidget(self.add_todo_button, "right")
+        self.minimize_button = SiSimpleButton(self)
+        self.minimize_button.resize(32, 32)
+        self.minimize_button.setHint("最小化到系统托盘")
+        self.close_button = SiSimpleButton(self)
+        self.close_button.resize(32, 32)
+        self.close_button.setHint("退出 My-TODOs")
+        for button in (self.close_button, self.minimize_button, self.settings_button,
+                       self.add_todo_button, self.overview_button):
+            self.container_h.addPlaceholder(8, "right")
+            self.container_h.addWidget(button, "right")
 
         # 按钮加入全局变量
         SiGlobal.todo_list.todo_list_unfold_button = self.unfold_button
@@ -247,6 +289,9 @@ class AppHeaderPanel(SiLabel):
     def reloadStyleSheet(self):
         super().reloadStyleSheet()
         # 按钮颜色
+        self.overview_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
+                                           SiGlobal.siui.colors["TOGGLE_BUTTON_ON_BG"])
+        self.overview_button.attachment().load(SiGlobal.siui.icons["fi-rr-home"])
         self.unfold_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
                                          SiGlobal.siui.colors["TOGGLE_BUTTON_ON_BG"])
         self.settings_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
@@ -254,6 +299,8 @@ class AppHeaderPanel(SiLabel):
         self.add_todo_button.setStateColor(SiGlobal.siui.colors["TOGGLE_BUTTON_OFF_BG"],
                                            SiGlobal.siui.colors["TOGGLE_BUTTON_ON_BG"])
 
+        self.minimize_button.attachment().load(SiGlobal.siui.icons["fi-rr-minus"])
+        self.close_button.attachment().load(SiGlobal.siui.icons["fi-rr-cross"])
         # svg 图标
         self.settings_button.attachment().load(SiGlobal.siui.icons["fi-rr-menu-burger"])
         self.add_todo_button.attachment().load(SiGlobal.siui.icons["fi-rr-apps-add"])
@@ -302,17 +349,15 @@ class TODOListPanel(ThemedOptionCardPlane):
 
         self.footer().addWidget(self.complete_all_button, "right")
 
-        # 全局方法
-        SiGlobal.todo_list.addTODO = self.addTODO
+        self.store = SiGlobal.todo_list.todos_parser
+        self.today = date.today().isoformat()
 
     def updateTODOAmount(self):
-        todo_amount = len(self.body().widgets_top)
-        self.todoAmountChanged.emit(todo_amount)
-
-        if todo_amount == 0:
-            self.no_todo_label.show()
-        else:
-            self.no_todo_label.hide()
+        rows = self.body().widgets_top
+        pending = sum(not row.task.completed_at for row in rows)
+        self.todoAmountChanged.emit(pending)
+        self.setTitle(f"全部待办    ·    今日完成 {len(rows) - pending} 项")
+        self.no_todo_label.setVisible(not rows)
 
     def reloadStyleSheet(self):
         self.setThemeColor(SiGlobal.siui.colors["PANEL_THEME"])
@@ -322,38 +367,63 @@ class TODOListPanel(ThemedOptionCardPlane):
         self.complete_all_button.attachment().load(SiGlobal.siui.icons["fi-rr-list-check"])
 
     def _onCompleteAllButtonClicked(self):
-        for obj in self.body().widgets_top:
-            if isinstance(obj, SingleTODOOption):
-                obj.check_box.setChecked(True)
+        self.setCompleted(list(self.body().widgets_top), True)
 
-    def addTODO(self, text):
-        new_todo = SingleTODOOption(self)
-        self.body().addWidget(new_todo)
+    def setCompleted(self, rows, checked):
+        self.refreshDay()
+        current = [row for row in rows if row.task.day in (None, self.today)]
+        try:
+            self.store.set_completed([row.task for row in current], checked)
+        except OSError as error:
+            QMessageBox.warning(self, "未能保存任务", str(error))
+        for row in current:
+            row.sync()
+        self.updateTODOAmount()
 
-        new_todo.setText(text)
-        new_todo.show()
-        new_todo.adjustSize()
-
-        SiGlobal.todo_list.todo_list_unfold_button.setChecked(True)
+    def deleteCompleted(self, row):
+        self.refreshDay()
+        if row not in self.body().widgets_top or not row.task.completed_at:
+            return
+        try:
+            self.store.delete_completed(row.task)
+        except OSError as error:
+            QMessageBox.warning(self, "未能删除任务", str(error))
+            return
+        self.removeRow(row)
         self.adjustSize()
         self.updateTODOAmount()
+
+    def removeRow(self, row):
+        self.body().removeWidget(row)
+        row.hide()
+        row.deleteLater()
+
+    def addRow(self, task):
+        row = SingleTODOOption(self)
+        row.task = task
+        self.body().addWidget(row)
+        row.setText(task.text)
+        row.sync()
+        row.check_box.toggled.connect(lambda checked: self.setCompleted([row], checked))
+        row.delete_menu.triggered.connect(lambda action: self.deleteCompleted(row))
+        row.show()
+        row.adjustSize()
 
     def adjustSize(self):
         self.body().adjustSize()
         super().adjustSize()
 
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-
-        for index, obj in enumerate(SiGlobal.todo_list.delete_pile):
-            self.body().removeWidget(obj)
-            obj.close()
-
-        SiGlobal.todo_list.delete_pile = []
-
-        if SiGlobal.todo_list.todo_list_unfold_button.isChecked() is True:
+    def refreshDay(self):
+        today = date.today().isoformat()
+        if today == self.today:
+            return
+        self.today = today
+        for row in list(self.body().widgets_top):
+            if row.task.day and row.task.day != today:
+                self.removeRow(row)
+        if SiGlobal.todo_list.todo_list_unfold_button.isChecked():
             self.adjustSize()
-            self.updateTODOAmount()
+        self.updateTODOAmount()
 
     def showEvent(self, a0):
         super().showEvent(a0)
@@ -573,7 +643,10 @@ class TODOApplication(QMainWindow):
         self.fixed_position = QPoint(SiGlobal.todo_list.settings_parser.options["FIXED_POSITION_X"],
                                      SiGlobal.todo_list.settings_parser.options["FIXED_POSITION_Y"])
 
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool)
+        self.setWindowTitle("My-TODOs")
+        # Keep the taskbar as a fallback only when there is no system tray.
+        window_type = Qt.Tool if QSystemTrayIcon.isSystemTrayAvailable() else Qt.Window
+        self.setWindowFlags(Qt.FramelessWindowHint | window_type)
         self.setAttribute(Qt.WA_TranslucentBackground)  # 设置窗口背景透明
 
         # 初始化全局变量
@@ -624,6 +697,10 @@ class TODOApplication(QMainWindow):
         self.add_todo_panel_placeholder.setFixedHeight(12)
         self._onAddTODOButtonToggled(False)
 
+        self.overview = Overview(self)
+        self.overview.setFixedWidth(500 - 2 * self.padding)
+        self.overview.resize(self.overview.width(), 0)
+
         # 全部待办面板
         self.todo_list_panel = TODOListPanel(self)
         self.todo_list_panel.setFixedWidth(500 - 2 * self.padding)
@@ -638,6 +715,7 @@ class TODOApplication(QMainWindow):
         self.container_v.addWidget(self.settings_panel_placeholder)
         self.container_v.addWidget(self.add_todo_panel)
         self.container_v.addWidget(self.add_todo_panel_placeholder)
+        self.container_v.addWidget(self.overview)
         self.container_v.addWidget(self.todo_list_panel)
         self.container_v.addWidget(self.todo_list_panel_placeholder)
 
@@ -665,16 +743,83 @@ class TODOApplication(QMainWindow):
         self.move(self.fixed_position.x(), self.fixed_position.y())
         SiGlobal.siui.reloadAllWindowsStyleSheet()
 
-        # 读取 todos.ini 添加到待办
-        for todo in SiGlobal.todo_list.todos_parser.todos:
-            self.todo_list_panel.addTODO(todo)
+        panel = self.todo_list_panel
+        for task in panel.store.active(panel.today):
+            panel.addRow(task)
+        panel.adjustSize()
+        panel.updateTODOAmount()
 
+        self.overview.resized.connect(self._onTODOWindowResized)
+        self.overview.setForceUseAnimations(True)
+        self.header_panel.overview_button.toggled.connect(self.showOverview)
+        self.header_panel.close_button.clicked.connect(self.close)
+        self.header_panel.minimize_button.clicked.connect(self.minimizeWindow)
+        self.initTray()
+        self.day_timer = QTimer(self)
+        self.day_timer.timeout.connect(self.checkDay)
+        self.day_timer.start(1000)
+
+    def initTray(self):
+        icon = QIcon()
+        renderer = self.header_panel.icon.svg_widget.renderer()
+        for size in (16, 20, 24, 32, 48, 64):
+            pixmap = QPixmap(size, size)
+            pixmap.fill(Qt.transparent)
+            painter = QPainter(pixmap)
+            renderer.render(painter)
+            painter.end()
+            icon.addPixmap(pixmap)
+        self.setWindowIcon(icon)
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip("My-TODOs")
+        self.tray_menu = QMenu(self)
+        self.tray_menu.addAction("显示主窗口", self.restoreWindow)
+        self.tray_menu.addAction("隐藏到托盘", self.minimizeWindow)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction("退出 My-TODOs", self.close)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self.trayActivated)
+
+    def trayActivated(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.restoreWindow()
+
+    def restoreWindow(self):
+        self.checkDay()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def minimizeWindow(self):
+        if self.tray.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
+            SiGlobal.siui.windows["TOOL_TIP"].hide_()
+            self.hide()
+        else:
+            self.showMinimized()
+
+    def checkDay(self):
+        panel = self.todo_list_panel
+        previous = panel.today
+        panel.refreshDay()
+        if previous != panel.today and self.header_panel.overview_button.isChecked():
+            self.overview.refresh(panel.today, panel.store.todos)
+
+    def showOverview(self, checked):
+        panel = self.todo_list_panel
+        if checked:
+            self.header_panel.unfold_button.setChecked(False)
+            panel.refreshDay()
+            self.overview.refresh(panel.today, panel.store.todos)
+        else:
+            self.overview.resize(self.overview.width(), 0)
+            if not self.header_panel.unfold_button.isChecked():
+                self.header_panel.unfold_button.setChecked(True)
 
     def adjustSize(self):
         h = (self.header_panel.height() + 12 +
              self.settings_panel.height() + 12 +
              self.add_todo_panel.height() + 12 +
-             self.todo_list_panel.height() +
+             self.overview.height() + self.todo_list_panel.height() +
              2 * self.padding)
         self.resize(self.width(), h)
         self.container_v.adjustSize()
@@ -692,6 +837,7 @@ class TODOApplication(QMainWindow):
 
     def _onShowTODOButtonToggled(self, state):
         if state is True:
+            self.header_panel.overview_button.setChecked(False)
             self.todo_list_panel_placeholder.setFixedHeight(12)
             self.todo_list_panel.adjustSize()
         else:
@@ -715,24 +861,24 @@ class TODOApplication(QMainWindow):
             self.settings_panel.resize(self.settings_panel.width(), 0)
 
     def _onTODOAmountChanged(self, amount):
-        if amount == 0:
-            self.header_panel.unfold_button.attachment().setText("没有待办")
-        else:
-            self.header_panel.unfold_button.attachment().setText(f"{amount}个待办事项")
+        self.header_panel.unfold_button.attachment().setText(f"待办 {amount} 项")
         self.header_panel.unfold_button.adjustSize()
 
     def _onAddTODOConfirmButtonClicked(self):
-        text = self.add_todo_panel.text_edit.toPlainText()
-        self.add_todo_panel.text_edit.setText("")
-        self.header_panel.add_todo_button.setChecked(False)
-
-        while text[-1:] == "\n":
-            text = text[:-1]
-
-        if text == "":
-            return
-
-        self.todo_list_panel.addTODO(text)
+        text = self.add_todo_panel.text_edit.toPlainText().rstrip("\n")
+        if text.strip():
+            panel = self.todo_list_panel
+            panel.refreshDay()
+            try:
+                task = panel.store.add(text)
+            except OSError as error:
+                QMessageBox.warning(self, "未能保存任务", str(error))
+                return
+            panel.addRow(task)
+            self.header_panel.unfold_button.setChecked(True)
+            panel.adjustSize()
+            panel.updateTODOAmount()
+        self._onAddTODOCancelButtonClicked()
 
     def _onAddTODOCancelButtonClicked(self):
         self.add_todo_panel.text_edit.setText("")
@@ -773,12 +919,8 @@ class TODOApplication(QMainWindow):
             self.moveTo(self.fixed_position.x(), self.fixed_position.y())
 
     def closeEvent(self, a0):
+        self.tray.hide()
         super().closeEvent(a0)
-
-        # 获取当前待办，并写入 todos.ini
-        todos = [widget.text_label.text() for widget in self.todo_list_panel.body().widgets_top]
-        SiGlobal.todo_list.todos_parser.todos = todos
-        SiGlobal.todo_list.todos_parser.write()
 
         # 写入设置到 options.ini
         SiGlobal.todo_list.settings_parser.modify("FIXED_POSITION_X", self.fixed_position.x())

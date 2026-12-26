@@ -2,7 +2,12 @@
 class SettingsParser:
     def __init__(self, path):
         self.ini_path = path
-        self.options = {}
+        self.options = {
+            "FIXED_POSITION": False,
+            "USE_DARK_MODE": False,
+            "FIXED_POSITION_X": 40,
+            "FIXED_POSITION_Y": 40,
+        }
 
         self.load()
 
@@ -10,10 +15,14 @@ class SettingsParser:
         """
         Load keys and values from .ini file
         """
-        ini_file = open(self.ini_path, encoding="utf-8")
+        try:
+            with open(self.ini_path, encoding="utf-8-sig") as ini_file:
+                lines = ini_file.readlines()
+        except FileNotFoundError:
+            return
         options = {}
 
-        for line in ini_file.readlines():
+        for line in lines:
             line = line.strip()
             if self._is_a_legal_line(line) is False:
                 continue
