@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import date
 
 from PyQt5.QtCore import QPoint, QSignalBlocker, QTimer
-from PyQt5.QtWidgets import QMessageBox
+from PyQt5.QtWidgets import QMenu, QMessageBox
 from overview import Overview
 
 from components import ThemedOptionCardPlane
@@ -167,8 +167,18 @@ class SingleTODOOption(SiDenseHContainer):
         self.text_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.text_label.setFixedStyleSheet("padding-top: 2px; padding-bottom: 2px")
 
+        self.delete_button = SiSimpleButton(self)
+        self.delete_button.resize(32, 32)
+        self.delete_button.setHint("删除已完成任务")
+        self.delete_button.hide()
+        self.delete_menu = QMenu(self)
+        self.delete_menu.setFont(SiGlobal.siui.fonts["S_NORMAL"])
+        self.delete_menu.addAction("删除任务及完成记录")
+        self.delete_button.clicked.connect(self.confirmDelete)
+
         self.addWidget(self.check_box)
         self.addWidget(self.text_label)
+        self.addWidget(self.delete_button, "right")
 
         self.move = self.moveTo
 
@@ -180,8 +190,21 @@ class SingleTODOOption(SiDenseHContainer):
 
         self.text_label.setStyleSheet("color: {}".format(SiGlobal.siui.colors["TEXT_B"]))
 
+        colors = SiGlobal.siui.colors
+        self.delete_button.attachment().load(SiGlobal.siui.icons["fi-rr-trash"])
+        self.delete_menu.setStyleSheet(f"""
+            QMenu {{ background: {colors['BACKGROUND_COLOR']}; color: {colors['TEXT_B']};
+                     border: 1px solid {colors['BORDER_COLOR']}; padding: 4px; }}
+            QMenu::item {{ padding: 7px 14px; border-radius: 4px; }}
+            QMenu::item:selected {{ background: {colors['TOGGLE_BUTTON_ON_BG']}; }}
+        """)
+
+    def confirmDelete(self):
+        self.delete_menu.popup(self.delete_button.mapToGlobal(QPoint(0, self.delete_button.height())))
+
     def sync(self):
         checked = bool(self.task.completed_at)
+        self.delete_button.setVisible(checked)
         with QSignalBlocker(self.check_box):
             self.check_box.setChecked(checked)
         font = self.text_label.font()
@@ -192,11 +215,11 @@ class SingleTODOOption(SiDenseHContainer):
         self.text_label.setText(text)
 
     def adjustSize(self):
-        self.setFixedHeight(self.text_label.height())
+        self.setFixedHeight(max(32, self.text_label.height()))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.text_label.setFixedWidth(event.size().width() - 48)
+        self.text_label.setFixedWidth(max(1, event.size().width() - 48 - self.delete_button.width() - 8))
         self.text_label.adjustSize()
         self.adjustSize()
 
@@ -351,6 +374,19 @@ class TODOListPanel(ThemedOptionCardPlane):
             row.sync()
         self.updateTODOAmount()
 
+    def deleteCompleted(self, row):
+        self.refreshDay()
+        if row not in self.body().widgets_top or not row.task.completed_at:
+            return
+        try:
+            self.store.delete_completed(row.task)
+        except OSError as error:
+            QMessageBox.warning(self, "未能删除任务", str(error))
+            return
+        self.removeRow(row)
+        self.adjustSize()
+        self.updateTODOAmount()
+
     def removeRow(self, row):
         self.body().removeWidget(row)
         row.hide()
@@ -363,6 +399,7 @@ class TODOListPanel(ThemedOptionCardPlane):
         row.setText(task.text)
         row.sync()
         row.check_box.toggled.connect(lambda checked: self.setCompleted([row], checked))
+        row.delete_menu.triggered.connect(lambda action: self.deleteCompleted(row))
         row.show()
         row.adjustSize()
 

@@ -38,6 +38,23 @@ class TaskTests(unittest.TestCase):
         self.assertIsNone(saved.todos[1].completed_at)
         self.assertEqual(saved.todos[1].text, second.text)
 
+    def test_delete_only_selected_completed_task(self):
+        store = TODOParser(self.path)
+        first = store.add("同名任务")
+        second = store.add("同名任务")
+        with self.assertRaises(ValueError):
+            store.delete_completed(first)
+        store.set_completed([second], True)
+        with patch("todos_parser.os.replace", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                store.delete_completed(second)
+        self.assertEqual(store.todos, [first, second])
+        store.delete_completed(second)
+        self.assertEqual(store.todos, [first])
+        saved = TODOParser(self.path)
+        self.assertEqual(len(saved.todos), 1)
+        self.assertIsNone(saved.todos[0].completed_at)
+
     def test_failed_save_rolls_back(self):
         store = TODOParser(self.path)
         task = store.add("A")

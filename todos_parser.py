@@ -50,6 +50,17 @@ class TODOParser:
             raise
         return task
 
+    def delete_completed(self, task):
+        if not task.completed_at:
+            raise ValueError("只能删除已完成的任务")
+        index = self.todos.index(task)
+        self.todos.pop(index)
+        try:
+            self.write()
+        except OSError:
+            self.todos.insert(index, task)
+            raise
+
     def set_completed(self, tasks, checked):
         previous = [(task, task.completed_at) for task in tasks
                     if bool(task.completed_at) != checked]
